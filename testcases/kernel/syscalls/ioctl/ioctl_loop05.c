@@ -24,13 +24,16 @@
  * success with non-zero offset.
  */
 
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <unistd.h>
 #include <string.h>
 #include <stdlib.h>
 #include <sys/mount.h>
-#include "lapi/loop.h"
 #include "tst_test.h"
+#include "lapi/fcntl.h"
+#include "lapi/loop.h"
+#include "lapi/stat.h"
 
 #define DIO_MESSAGE "In dio mode"
 #define NON_DIO_MESSAGE "In non dio mode"
@@ -101,6 +104,7 @@ static void verify_ioctl_loop(void)
 static void setup(void)
 {
 	char bd_path[100];
+	struct ltp_statx stx;
 
 	dev_num = tst_find_free_loopdev(dev_path, sizeof(dev_path));
 	if (dev_num < 0)
@@ -117,11 +121,11 @@ static void setup(void)
 		tst_brk(TCONF, "LOOP_SET_DIRECT_IO is not supported");
 
 	/*
-	 * from __loop_update_dio():
-	 *   We support direct I/O only if lo_offset is aligned with the
-	 *   logical I/O size of backing device, and the logical block
-	 *   size of loop is bigger than the backing device's and the loop
-	 *   needn't transform transfer.
+	 * From loop_update_dio_alignment() / lo_can_use_dio():
+	 *   Direct I/O requires the loop logical block size and lo_offset to
+	 *   be at least and aligned with the backing file's minimum DIO
+	 *   alignment (STATX_DIOALIGN when reported by the filesystem, or the
+	 *   backing block device's logical block size otherwise).
 	 */
 	backing_file_path = tst_tmpdir_genpath("test.img");
 	tst_find_backing_dev(backing_file_path, bd_path, sizeof(bd_path));
@@ -129,8 +133,27 @@ static void setup(void)
 	SAFE_IOCTL(block_devfd, BLKSSZGET, &logical_block_size);
 	tst_res(TINFO, "backing dev(%s) logical_block_size is %d", bd_path, logical_block_size);
 	SAFE_CLOSE(block_devfd);
-	if (logical_block_size > 512)
-		TST_RETRY_FUNC(ioctl(dev_fd, LOOP_SET_BLOCK_SIZE, logical_block_size), TST_RETVAL_EQ0);
+
+	memset(&stx, 0, sizeof(stx));
+	if (!statx(AT_FDCWD, "test.img", 0, STATX_DIOALIGN, &stx.buff) &&
+	    (stx.data.stx_mask & STATX_DIOALIGN) &&
+	    stx.data.stx_dio_mem_align && stx.data.stx_dio_offset_align) {
+		tst_res(TINFO, "backing file stx_dio_offset_align is %u",
+			stx.data.stx_dio_offset_align);
+		if (logical_block_size < 0 ||
+		    stx.data.stx_dio_offset_align > (uint32_t)logical_block_size)
+			logical_block_size = stx.data.stx_dio_offset_align;
+	}
+
+	if (logical_block_size > 512 &&
+	    TST_RETRY_FUNC(ioctl(dev_fd, LOOP_SET_BLOCK_SIZE, logical_block_size),
+			   TST_RETVAL_EQ0)) {
+		if (errno == EINVAL)
+			tst_brk(TCONF, "LOOP_SET_BLOCK_SIZE(%d) not supported",
+				logical_block_size);
+		tst_brk(TBROK | TERRNO, "LOOP_SET_BLOCK_SIZE(%d) failed",
+			logical_block_size);
+	}
 }
 
 static void cleanup(void)
