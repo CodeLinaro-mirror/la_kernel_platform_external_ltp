@@ -271,6 +271,7 @@
 #define HAVE_OPENAT 1
 
 /* Define to 1 if you have the `openat2' function. */
+/* Bionic only provides it since API 38, see fcntl.h in this directory. */
 /* #undef HAVE_OPENAT2 */
 
 /* Define to 1 if you have the <openssl/sha.h> header file. */
