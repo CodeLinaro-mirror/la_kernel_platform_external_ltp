@@ -95,7 +95,7 @@ genrule {
         "include/lapi/syscalls/generate_syscalls.sh",
         "include/lapi/syscalls/*.in",
     ],
-    cmd: "$(location include/lapi/syscalls/generate_syscalls.sh) $(genDir)/lapi/syscalls.h",
+    cmd: "bash -eu $(location include/lapi/syscalls/generate_syscalls.sh) $(genDir)/lapi/syscalls.h",
     out: ["lapi/syscalls.h"],
 }
 
